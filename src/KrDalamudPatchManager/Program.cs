@@ -12,6 +12,9 @@ namespace KrDalamudPatchManager;
 
 internal static class Program
 {
+    internal static readonly string VersionLabel = typeof(Program).Assembly.GetName().Version is { } v
+        ? v.ToString(v.Revision > 0 ? 4 : 3) : "unknown";
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -50,15 +53,39 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length == 3 && args[0] == "--titleedit-mode" && args[2] is "animated" or "safe")
+        {
+            try
+            {
+                PatchModule.EnsureGameStopped();
+                Console.WriteLine(PatchManagerEdition.VisibleModules().Single(m => m.Id == "titleedit")
+                    .SetTitleEditMode(args[1], args[2] == "animated"));
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
+        }
+
         if (args.Length == 3 && (args[0] == "--apply-module" || args[0] == "--restore-module"))
         {
             var module = PatchManagerEdition.VisibleModules().FirstOrDefault(candidate => candidate.Id == args[2])
                 ?? throw new ArgumentException("패치 모듈을 찾지 못했습니다.");
             PatchModule.EnsureGameStopped();
-            Console.WriteLine(args[0] == "--apply-module"
-                ? module.Apply(args[1])
-                : module.Restore(args[1]));
-            return 0;
+            try
+            {
+                Console.WriteLine(args[0] == "--apply-module"
+                    ? module.Apply(args[1])
+                    : module.Restore(args[1]));
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
         }
 
         ApplicationConfiguration.Initialize();
@@ -69,9 +96,6 @@ internal static class Program
 
 internal sealed class PatchManagerForm : Form
 {
-    private static readonly string DisplayVersion =
-        typeof(PatchManagerForm).Assembly.GetName().Version?.ToString(3) ?? "unknown";
-
     private readonly TextBox profileRootBox = new();
     private readonly ListView modulesView = new();
     private readonly TextBox logBox = new();
@@ -116,7 +140,7 @@ internal sealed class PatchManagerForm : Form
         });
         header.Controls.Add(new Label
         {
-            Text = $"v{DisplayVersion}",
+            Text = $"v{Program.VersionLabel}",
             ForeColor = Color.FromArgb(195, 200, 208),
             Font = new Font("Segoe UI Semibold", 10F),
             Dock = DockStyle.Right,
@@ -253,10 +277,24 @@ internal sealed class PatchManagerForm : Form
             return;
         }
 
+        var root = profileRootBox.Text;
+        var titleEdit = selected.FirstOrDefault(m => m.Id == "titleedit");
+        bool? animated = null;
+        if (titleEdit != null && titleEdit.GetStatus(root).IsPatched)
+        {
+            var answer = MessageBox.Show(this,
+                "예: 감정표현·포즈·시선 활성화 (검증된 게임만)\n아니요: 안정화 모드 (세 기능 끄기)\n취소: 전체 적용 취소",
+                "TitleEdit 로비 모드 선택", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button3);
+            if (answer == DialogResult.Cancel)
+                return;
+            animated = answer == DialogResult.Yes;
+        }
         await RunAsync("패치 적용", () =>
         {
             PatchModule.EnsureGameStopped();
-            return selected.Select(module => module.Apply(profileRootBox.Text)).ToArray();
+            return selected.Select(module => module == titleEdit && animated.HasValue
+                ? module.SetTitleEditMode(root, animated.Value) : module.Apply(root)).ToArray();
         });
     }
 
@@ -873,7 +911,7 @@ internal static class OfficialPluginInstaller
         => Version.TryParse(value, out var version) ? version : new Version(0, 0);
 }
 
-internal sealed class PatchModule
+internal sealed partial class PatchModule
 {
     private readonly Func<string, string, bool> verify;
     private readonly Func<string, string, bool>? needsUpgrade;
@@ -1007,7 +1045,7 @@ internal sealed class PatchModule
             },
             validateUnsupportedVersion: PenumbraPatchCore.ValidatePatchShape),
         new PatchModule(
-            "haseltweaks", "HaselTweaks KR UI 호환성", "호환성", "HaselTweaks", new[] { "49.2.1.0", "49.2.3.0", "49.4.1.0", "49.4.2.0", "50.0.0.0", "50.0.1.0", "50.0.4.0" }, new[] { "FFXIVClientStructs.dll", "HaselCommon.dll" }, "현재 KR Hook UI 관리자 오프셋 · AddonObserver 안정화",
+            "haseltweaks", "HaselTweaks KR 호환성", "호환성", "HaselTweaks", new[] { "49.2.1.0", "49.2.3.0", "49.4.1.0", "49.4.2.0", "50.0.0.0", "50.0.1.0", "50.0.4.0" }, new[] { "FFXIVClientStructs.dll", "HaselCommon.dll" }, "UI 관리자 · AddonObserver · 로그인 감정표현",
             HaselTweaksPatchCore.IsPatched,
             (source, hook, output) => HaselTweaksPatchCore.Patch(source, hook, output),
             officialManifestUrl: "https://raw.githubusercontent.com/Haselnussbomber/MyDalamudPlugins/main/repo.json",
@@ -1050,6 +1088,20 @@ internal sealed class PatchModule
                 },
             },
             validateUnsupportedVersion: HaselTweaksPatchCore.ValidatePatchShape),
+        new PatchModule(
+            "titleedit", "TitleEdit KR 호환성", "호환성", "TitleEdit",
+            new[] { TitleEditPatchCore.Version }, new[] { TitleEditPatchCore.FileName },
+            "선택 항목 적용으로 로비 모드 전환",
+            (plugin, hook) => TryVerify(() => TitleEditPatchCore.Verify(plugin, hook))
+                || TitleEditPatchCore.IsAnimated(plugin),
+            patchToStaging: TitleEditPatchCore.Patch,
+            originalHashesByVersion: new Dictionary<string, IReadOnlyDictionary<string, string>>
+            {
+                [TitleEditPatchCore.Version] = new Dictionary<string, string>
+                {
+                    [TitleEditPatchCore.FileName] = TitleEditPatchCore.OriginalHash,
+                },
+            }, validateUnsupportedVersion: TitleEditPatchCore.ValidateOriginal),
         new PatchModule(
             "simpleheels", "Simple Heels KR 안정성", "호환성", "SimpleHeels", new[] { "0.11.1.8" }, new[] { "SimpleHeels.dll" }, "탑승 기울기 fallback · 수영 높이 보정 훅 비활성",
             SimpleHeelsPatchCore.IsPatched,
@@ -1113,18 +1165,31 @@ internal sealed class PatchModule
     };
 
     public ModuleStatus GetStatus(string profileRoot)
+        => Id == "haseltweaks" ? HaselStatus(profileRoot) : SingleStatus(profileRoot);
+
+    private ModuleStatus SingleStatus(string profileRoot)
     {
         if (profileStatus is not null)
         {
             return profileStatus(profileRoot);
         }
 
+        ModuleContext? context = null;
         try
         {
-            var context = Discover(profileRoot);
+            context = Discover(profileRoot);
+            if (Id == "bossmodreborn" && BossModPatchCore.NeedsReinstall(context.PluginDirectory))
+                return new ModuleStatus(context.Version, "이전 패치 오류 · BossMod 최신 설치 필요", false, true, false, FindMarker(context) != null);
             if (verify(context.PluginDirectory, context.HookDirectory))
             {
                 var canRestore = FindMarker(context) != null;
+                if (Id == "titleedit" && canRestore && !TitleEditPatchCore.HasPoseFix(context.PluginDirectory))
+                    return new ModuleStatus(context.Version, "포즈 호환 보완 필요 · 모드 선택", true, true, true, true);
+                if (Id == "titleedit" && canRestore && TitleEditPatchCore.IsAnimated(context.PluginDirectory) && !TitleEditPatchCore.GameVerified())
+                    return new ModuleStatus(context.Version, "게임 변경 · 안정화 모드 전환 필요", true, true, true, true);
+                if (Id == "titleedit" && canRestore)
+                    return new ModuleStatus(context.Version, TitleEditPatchCore.IsAnimated(context.PluginDirectory)
+                        ? "적용됨 · 애니메이션 켜짐" : "적용됨 · 안정화 (애니메이션 끔)", true, false, false, true);
                 var message = canRestore
                     ? "적용됨 · 원본 복원 가능"
                     : "적용됨 · 기존 원본 백업이 없어 현재 상태 보호";
@@ -1158,11 +1223,14 @@ internal sealed class PatchModule
         }
         catch (Exception ex)
         {
-            return new ModuleStatus(null, ex.Message, false, true, false, false);
+            return new ModuleStatus(context?.Version, ex.Message, false, true, false, context != null && FindMarker(context) != null);
         }
     }
 
     public string Apply(string profileRoot)
+        => Id == "haseltweaks" ? ChangeHasel(profileRoot, false) : ApplySingle(profileRoot);
+
+    private string ApplySingle(string profileRoot)
     {
         if (profileApply is not null)
         {
@@ -1170,9 +1238,13 @@ internal sealed class PatchModule
         }
 
         var context = Discover(profileRoot);
-        RequireSupportedOrValidateCurrentStructure(context);
+        if (Id != "titleedit")
+            RequireSupportedOrValidateCurrentStructure(context);
         if (verify(context.PluginDirectory, context.HookDirectory))
         {
+            if (Id == "titleedit" && (!TitleEditPatchCore.HasPoseFix(context.PluginDirectory) ||
+                (TitleEditPatchCore.IsAnimated(context.PluginDirectory) && !TitleEditPatchCore.GameVerified())))
+                return SetTitleEditMode(profileRoot, TitleEditPatchCore.IsAnimated(context.PluginDirectory) && TitleEditPatchCore.GameVerified());
             return $"{Name}: 이미 적용되어 있습니다.";
         }
 
@@ -1192,6 +1264,8 @@ internal sealed class PatchModule
             return $"{Name}: 기존 KR 패치 보완을 적용했습니다. 기존 원본 백업은 유지됩니다.";
         }
 
+        if (Id == "titleedit")
+            RequireSupportedOrValidateCurrentStructure(context);
         RequireKnownOriginalHash(context);
 
         var backup = CreateBackup(context);
@@ -1225,6 +1299,8 @@ internal sealed class PatchModule
             }
 
             WriteMarker(context, backup);
+            if (Id == "titleedit" && !TitleEditPatchCore.IsAnimated(context.PluginDirectory))
+                return $"{Name}: 게임 파일 미검증 · 안정화 모드 적용 (백업: {backup})";
             return $"{Name}: 적용 완료 (백업: {backup})";
         }
         catch
@@ -1234,7 +1310,57 @@ internal sealed class PatchModule
         }
     }
 
+    internal string SetTitleEditMode(string profileRoot, bool animated)
+    {
+        if (Id != "titleedit")
+            throw new InvalidOperationException("TitleEdit 전용 작업입니다.");
+        var context = Discover(profileRoot);
+        var marker = FindMarker(context) ?? throw new InvalidOperationException("먼저 TitleEdit 안정화 패치를 적용하세요.");
+        using var doc = JsonDocument.Parse(File.ReadAllText(marker));
+        var data = doc.RootElement;
+        var backup = Path.GetFullPath(data.GetProperty("backupDirectory").GetString()!);
+        var allowed = Path.GetFullPath(Path.Combine(context.ProfileRoot, "kr-patch-backups", PluginFolder, context.Version));
+        var dll = Path.Combine(context.PluginDirectory, TitleEditPatchCore.FileName);
+        if (!backup.StartsWith(allowed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            data.GetProperty("module").GetString() != Id || data.GetProperty("pluginVersion").GetString() != context.Version ||
+            data.GetProperty("files").GetProperty(TitleEditPatchCore.FileName).GetString() != HashFile(dll) ||
+            !verify(context.PluginDirectory, context.HookDirectory))
+            throw new InvalidOperationException("TitleEdit 패치 기록과 설치본이 일치하지 않습니다.");
+        RequireKnownOriginalHashes(backup, context.Version);
+        RequireSupportedOrValidateDirectory(backup, context.HookDirectory, context.Version);
+        var stage = Directory.CreateTempSubdirectory("kr-titleedit-").FullName;
+        try
+        {
+            TitleEditPatchCore.Build(backup, context.HookDirectory, stage, animated);
+            var candidate = Path.Combine(stage, TitleEditPatchCore.FileName);
+            var expected = HashFile(candidate);
+            if (HashFile(dll) == expected)
+                return "TitleEdit: 이미 선택한 모드입니다.";
+            var previous = Path.Combine(stage, "previous");
+            Directory.CreateDirectory(previous);
+            CopyFiles(context.PluginDirectory, previous, [TitleEditPatchCore.FileName, ManagerMarker]);
+            EnsureGameStopped();
+            try
+            {
+                File.Copy(candidate, dll, true);
+                if (HashFile(dll) != expected || !verify(context.PluginDirectory, context.HookDirectory))
+                    throw new InvalidOperationException("TitleEdit 모드 변경 검증 실패");
+                WriteMarker(context, backup);
+            }
+            catch
+            {
+                CopyFiles(previous, context.PluginDirectory, [TitleEditPatchCore.FileName, ManagerMarker]);
+                throw;
+            }
+            return animated ? "TitleEdit: 로비 애니메이션 활성화" : "TitleEdit: 로비 안정화 모드 복귀";
+        }
+        finally { TryDeleteDirectory(stage); }
+    }
+
     public string Restore(string profileRoot)
+        => Id == "haseltweaks" ? ChangeHasel(profileRoot, true) : RestoreSingle(profileRoot);
+
+    private string RestoreSingle(string profileRoot)
     {
         if (profileRestore is not null)
         {
@@ -1299,7 +1425,13 @@ internal sealed class PatchModule
                 throw new InvalidOperationException("격리된 후보 파일의 패치 후 검증에 실패했습니다.");
             }
 
-            return new CandidatePatchResult(true, "기존 패치 로직으로 검증 성공", Files.ToDictionary(
+            var inspected = Files;
+            if (Id == "haseltweaks" && LobbyTimelineCompatibility.NeedsLoginFix(sourceDirectory, hookDirectory))
+            {
+                LobbyTimelineCompatibility.PatchHasel(sourceDirectory, hookDirectory, patchedDirectory);
+                inspected = [.. Files, .. Login.Files];
+            }
+            return new CandidatePatchResult(true, "기존 패치 로직으로 검증 성공", inspected.ToDictionary(
                 file => file,
                 file => HashFile(Path.Combine(patchedDirectory, file))), null);
         }
@@ -1348,7 +1480,7 @@ internal sealed class PatchModule
     {
         var marker = new
         {
-            patchManagerVersion = "0.2.38",
+            patchManagerVersion = Program.VersionLabel,
             module = Id,
             pluginVersion = version,
             patchedAt = DateTimeOffset.Now,
@@ -1458,7 +1590,8 @@ internal sealed class PatchModule
 
     private string CreateBackup(ModuleContext context)
     {
-        var backup = Path.Combine(context.ProfileRoot, "kr-patch-backups", PluginFolder, context.Version, DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        var backup = Path.Combine(context.ProfileRoot, "kr-patch-backups", PluginFolder, context.Version,
+            DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff") + (Id == "hasel-login" ? "-login" : ""));
         Directory.CreateDirectory(backup);
         CopyFiles(context.PluginDirectory, backup, Files);
         return backup;
@@ -1468,7 +1601,7 @@ internal sealed class PatchModule
     {
         var marker = new
         {
-            patchManagerVersion = "0.2.38",
+            patchManagerVersion = Program.VersionLabel,
             module = Id,
             pluginVersion = context.Version,
             patchedAt = DateTimeOffset.Now,

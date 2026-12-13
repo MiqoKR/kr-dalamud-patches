@@ -2,7 +2,7 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
-    [string]$Version = '0.2.38',
+    [string]$Version = '0.2.39',
     [switch]$NoRestore
 )
 

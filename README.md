@@ -10,9 +10,10 @@
 | 호환성 | Glamourer KR | 1.7.0.2 Actors 복구 격리 검증 완료 |
 | 호환성 | Penumbra KR 개인 할당 | 한국어 캐릭터명 · KR 월드 ID 격리 검증 완료 |
 | 공통 호환성 | Dalamud 공통 UI / AtkResNode | 한섭 7.56 IsVisible 직접 시그니처 주소 자동 계산·캐시 적용·복원 검증 완료 |
-| 호환성 | HaselTweaks KR UI 호환성 | 50.0.4.0 현재 KR Hook UI 관리자 오프셋 · AddonObserver 안정화 검증 완료 |
+| 호환성 | HaselTweaks KR 호환성 | 50.0.6.0 검증 · UI와 로그인 감정표현 통합 적용 및 복원 |
+| 호환성 | TitleEdit KR 호환성 | 3.1.1.1 검증 · 로비 애니메이션 / 안정화 모드 |
 | 호환성 | Simple Heels KR 안정성 | 0.11.1.8 격리 검증 완료 |
-| KR 데이터 | BossModReborn KR | 7.5.5.9 격리 검증 완료 |
+| KR 데이터 | BossModReborn KR | 7.5.8.15 초기화 호환 · 이전 패치 오류 시 BossMod 최신 설치 |
 | KR 데이터 | GatherBuddyReborn KR | 7.5.6.0 격리 검증 완료 · 이후 버전 구조 자동 검증 |
 
 Patch Manager의 `검증 성공 조건` 열은 단순 파일 존재 여부가 아니라, 각 모듈이 실제로 검사한 패치 효과를 표시합니다.
@@ -23,9 +24,18 @@ Patch Manager의 `검증 성공 조건` 열은 단순 파일 존재 여부가 �
 | Customize+ | 한국어 단일 캐릭터명 · KR 월드 ID · 로비 Actor fallback · Bone Editor 단일 이름 안전 처리 |
 | Glamourer | 한국어 캐릭터 조건과 CreateNewModel 호환 |
 | HaselTweaks | 현재 KR Hook과 동일한 RaptureAtkUnitManager 오프셋 · AddonObserver 단일 포인터 읽기 |
+| TitleEdit | KR 포즈 목록, 타임라인 반환 형식 및 로비 애니메이션 초기화 호환 |
 | Simple Heels | 탑승 기울기 필드 fallback · CalculateFloatHeight 훅 비활성 |
 | BossModReborn | KR Lumina 시트 호출과 legacy map-effect 참조 제거 |
 | GatherBuddyReborn | 언어 fallback 및 낚시 Regex fallback |
+
+v0.2.39: 일반판과 라이트판 모두 `업데이트 확인`으로 매니저를 교체합니다. 플러그인 파일은 자동 변경되지 않습니다.
+게임·런처·업데이터 종료 후 `상태 새로고침`에서 필요한 항목만 체크하고 `선택 항목 적용`을 누르세요.
+
+TitleEdit 첫 적용 시 검증된 한섭 게임 파일에서 로비 감정표현·포즈·시선을 켭니다. 게임 파일 미확인 시 세 기능을 끄는 안정화 모드를 적용합니다.
+이미 적용된 TitleEdit을 다시 선택해 `선택 항목 적용`을 누르면 **예**는 애니메이션 켜기, **아니요**는 안정화 모드입니다.
+게임 업데이트 후에는 상태를 확인하고 게임 변경 경고가 나오면 **아니요**를 선택하세요. `선택 항목 복원`은 패치 전 원본으로 돌아가므로 크래시가 재발할 수 있습니다.
+후속 TitleEdit 버전은 관련 메서드와 호출 구조가 검증된 원본과 일치해야 합니다. 구조 검사 통과가 실게임 검증을 의미하지는 않습니다.
 
 Glamourer `1.7.0.1`은 격리 복사본에서 KR 패치 적용·검증을 통과했습니다. 한국 런타임에서 `IsLoggedIn`이 false로 보고되는 경우에도 유효한 Player와 KR 월드 ID가 있으면 Actor 수집을 이어가도록 보정합니다. 원본 `Glamourer.dll`과 `Penumbra.GameData.dll`의 SHA-256을 고정한 지원 버전입니다.
 
@@ -47,7 +57,7 @@ BossModReborn, GatherBuddyReborn, Simple Heels는 `새 버전 검사`를 지원�
 
 `Dalamud 공통 UI / AtkResNode`는 특정 플러그인 DLL을 수정하지 않습니다. 설치된 `FFXIVClientStructs.dll`에서 현재 `AtkResNode.IsVisible` 캐시 키를 읽고, 한섭 `ffxiv_dx11.exe`에서 교차검증한 함수 주소를 `cachedSigs\\cs.json`에 기록합니다. Umbra처럼 이 주소 해석 실패로 UI가 보이지 않는 경우를 보정하는 항목이며, Artisan·Distance 등의 언어 데이터·고유 상태 오류까지 해결하는 기능은 아닙니다. Dalamud 업데이트로 Hook이 교체되면 Patch Manager에서 이 항목을 다시 적용하면 됩니다.
 
-`HaselTweaks KR UI 호환성`은 한섭 Hook에서 검증된 UI 관리자 레이아웃을 HaselTweaks에 적용하고, UI 목록 갱신 중 발생할 수 있는 AddonObserver 포인터 재읽기를 제거합니다.
+`HaselTweaks KR 호환성`은 UI 관리자·AddonObserver와 로그인 감정표현을 한 항목으로 관리합니다. 로그인 시 PlayActionTimeline의 반환 형식이 한섭과 다르고 호출 구조가 일치하는 경우에만 보정합니다. 기존 UI만 적용된 경우 누락분을 추가하며, 기존 원본 백업은 유지합니다. `선택 항목 복원`은 매니저가 관리하는 두 패치를 함께 복원합니다.
 
 `Customize+ KR 캐릭터 인식`은 한국어 단일 캐릭터명과 한국 서버 월드 ID를 Customize+ 프로필에서 인식하도록 보정합니다. Penumbra KR 개인 할당은 같은 식별자를 Penumbra 컬렉션의 개별 캐릭터 할당에서 사용하도록 보정합니다. Glamourer, Simple Heels, BossModReborn, GatherBuddyReborn도 같은 실행 파일에서 독립 항목으로 처리합니다.
 

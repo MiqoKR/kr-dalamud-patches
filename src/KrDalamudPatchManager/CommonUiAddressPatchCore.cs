@@ -154,7 +154,7 @@ internal static class CommonUiAddressPatchCore
             versionDisplay);
     }
 
-    private static string FindGameExecutable()
+    internal static string FindGameExecutable()
     {
         var configured = Environment.GetEnvironmentVariable("KR_FFXIV_GAME_EXE");
         if (!string.IsNullOrWhiteSpace(configured))
@@ -428,7 +428,7 @@ internal static class CommonUiAddressPatchCore
         var gameFile = new FileInfo(context.GameExecutablePath);
         var marker = new CommonUiMarker
         {
-            PatchManagerVersion = "0.2.38",
+            PatchManagerVersion = Program.VersionLabel,
             PatchedAt = DateTimeOffset.Now,
             CacheKey = context.CacheKey,
             ResolvedRva = resolution.TargetRva,

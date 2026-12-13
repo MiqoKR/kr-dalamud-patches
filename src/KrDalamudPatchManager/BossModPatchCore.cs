@@ -47,6 +47,12 @@ internal static class BossModPatchCore
         }
     }
 
+    internal static bool NeedsReinstall(string pluginDirectory)
+    {
+        using var assembly = AssemblyDefinition.ReadAssembly(Path.Combine(pluginDirectory, "BossModReborn.dll"));
+        return HasTruncatedLog(assembly.MainModule);
+    }
+
     public static void Verify(string pluginDirectory, string hookDirectory)
     {
         var dllPath = Path.Combine(pluginDirectory, "BossModReborn.dll");
@@ -143,9 +149,23 @@ static void PatchLegacyMapEffectHook(ModuleDefinition module)
     worldStateGameSync.Fields.Remove(legacyField);
 }
 
+static bool HasTruncatedLog(ModuleDefinition module)
+{
+    var ctor = RequireType(module, "BossMod.WorldStateGameSync").Methods
+        .Single(m => m.IsConstructor && m.Parameters.Count == 2);
+    // An older patch could leave the previous interpolation's handler on the stack.
+    return ctor.Body.Instructions.Any(i => i.Operand is string message &&
+        message.Contains("LegacyMapEffect address is null", StringComparison.Ordinal) &&
+        i.Previous?.OpCode.Code is Code.Br or Code.Br_S && i.Previous.Previous?.OpCode == OpCodes.Nop);
+}
+
 static int InspectBossMod(string dllPath, string pluginDirectory, string hookDirectory)
 {
     using var assembly = AssemblyDefinition.ReadAssembly(dllPath, CreateReaderParameters(pluginDirectory, hookDirectory));
+    if (HasTruncatedLog(assembly.MainModule))
+    {
+        throw new InvalidOperationException("BossMod 초기화 코드 손상: BossMod 최신 설치로 다시 적용하세요.");
+    }
     var matches = new List<string>();
 
     foreach (var type in AllTypes(assembly.MainModule.Types))
@@ -227,62 +247,39 @@ static void RemoveLegacyHookConstructorBlock(MethodDefinition ctor, FieldDefinit
         throw new InvalidOperationException("Could not find legacy map-effect hook assignment.");
     }
 
-    var legacyReferenceIndex = instructions.Select((Instruction, Index) => (Instruction, Index))
-        .FirstOrDefault(x => x.Index <= storeIndex && ContainsLegacyReference(x.Instruction.Operand)).Index;
+    // Before 7.5.8.15 the address was passed inline. New builds store it
+    // first and branch on null. Never search backwards into the preceding log.
+    var address = instructions.Take(storeIndex).Single(i => i.OpCode == OpCodes.Ldsfld &&
+        i.Operand is FieldReference { Name: "SetDirectorData" });
+    var startIndex = instructions.IndexOf(address);
+    var inline = address.Previous?.Operand is MethodReference { Name: "get_Hook", DeclaringType.FullName: "BossMod.Service" }
+        && address.Previous.Previous?.OpCode == OpCodes.Ldarg_0;
+    if (inline)
+        startIndex -= 2;
+    if (startIndex <= 0 || !IsServiceLog(instructions[startIndex - 1]))
+        throw new InvalidOperationException("Unexpected legacy hook start boundary.");
 
-    var startIndex = legacyReferenceIndex;
-    if (startIndex > 0)
+    var log = instructions.Skip(storeIndex + 1).FirstOrDefault(IsServiceLog)
+        ?? throw new InvalidOperationException("Missing legacy hook log boundary.");
+    var endIndex = instructions.IndexOf(log);
+    if (!instructions.Skip(storeIndex + 1).Take(endIndex - storeIndex - 1)
+        .Any(i => i.Operand is string s && s.Contains("LegacyMapEffect", StringComparison.Ordinal)))
+        throw new InvalidOperationException("Unexpected legacy hook log boundary.");
+
+    if (!inline)
     {
-        while (startIndex > 0)
-        {
-            startIndex--;
-            if (instructions[startIndex].OpCode == OpCodes.Ldarg_0)
-            {
-                while (startIndex > 0 && instructions[startIndex - 1].OpCode == OpCodes.Ldarg_0)
-                {
-                    startIndex--;
-                }
-
-                break;
-            }
-        }
+        var guard = instructions.Skip(startIndex).Take(storeIndex - startIndex)
+            .Single(i => i.OpCode.Code is Code.Brfalse or Code.Brfalse_S);
+        if (log.Next?.OpCode.Code is not (Code.Br or Code.Br_S) ||
+            guard.Operand is not Instruction fallback || fallback != log.Next.Next ||
+            fallback.Operand is not string message || !message.Contains("LegacyMapEffect", StringComparison.Ordinal) ||
+            !IsServiceLog(fallback.Next) || log.Next.Operand != fallback.Next.Next)
+            throw new InvalidOperationException("Unexpected legacy hook null guard.");
+        endIndex = instructions.IndexOf(fallback.Next);
     }
 
-    if (startIndex <= 0)
-    {
-        startIndex = storeIndex;
-        while (startIndex > 0)
-        {
-            startIndex--;
-            if (instructions[startIndex].OpCode == OpCodes.Ldarg_0)
-            {
-                while (startIndex > 0 && instructions[startIndex - 1].OpCode == OpCodes.Ldarg_0)
-                {
-                    startIndex--;
-                }
-
-                break;
-            }
-        }
-    }
-
-    var endIndex = storeIndex;
-    var seenLogCall = false;
-    while (endIndex + 1 < instructions.Count)
-    {
-        endIndex++;
-        var instruction = instructions[endIndex];
-        if (instruction.OpCode == OpCodes.Call && instruction.Operand is MethodReference method && method.FullName.Contains("BossMod.Service::Log(", StringComparison.Ordinal))
-        {
-            seenLogCall = true;
-            break;
-        }
-    }
-
-    if (!seenLogCall)
-    {
-        throw new InvalidOperationException("Could not find legacy map-effect hook log call boundary.");
-    }
+    static bool IsServiceLog(Instruction? i) => i?.OpCode == OpCodes.Call &&
+        i.Operand is MethodReference { Name: "Log", DeclaringType.FullName: "BossMod.Service" };
 
     NopRange(instructions, startIndex, endIndex);
 }

@@ -1,4 +1,39 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+
+// Explicit opt-in for trusted local test assemblies. Compile, never invoke,
+// the two edited methods against the same dependencies as the game.
+if (args.Length == 3 && args[0] == "--jit")
+{
+    var context = new AssemblyLoadContext("BossModSmoke", isCollectible: true);
+    context.Resolving += (loader, name) =>
+    {
+        foreach (var dir in args.Skip(1))
+        {
+            var file = Path.GetFullPath(Path.Combine(dir, name.Name + ".dll"));
+            if (File.Exists(file))
+                return loader.LoadFromAssemblyPath(file);
+        }
+        return null;
+    };
+    try
+    {
+        var plugin = context.LoadFromAssemblyPath(Path.GetFullPath(Path.Combine(args[1], "BossModReborn.dll")));
+        var sync = plugin.GetType("BossMod.WorldStateGameSync", true)!;
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        RuntimeHelpers.PrepareMethod(sync.GetConstructors(instance).Single(c => c.GetParameters().Length == 2).MethodHandle);
+        RuntimeHelpers.PrepareMethod(sync.GetMethod("Dispose", instance)!.MethodHandle);
+        Console.WriteLine("WorldStateGameSync constructor and Dispose JIT passed.");
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error);
+        Environment.ExitCode = 1;
+    }
+    finally { context.Unload(); }
+    return;
+}
 
 if (args.Length == 2 && args[0] == "--install-latest")
 {
